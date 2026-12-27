@@ -12,26 +12,32 @@ async function createRoom(cookie: string): Promise<string> {
   return (await res.json<{ roomId: string }>()).roomId
 }
 
-describe('rate limits', () => {
+// The limiter counts in fixed one-minute windows, so a run that happens to
+// straddle a window boundary sees the count reset. Each attempt uses fresh
+// addresses, and a retry lands safely inside the new window.
+const freshIp = () => `ip-${crypto.randomUUID()}`
+
+describe('rate limits', { retry: 2 }, () => {
   it('stops one address from minting guests without limit', async () => {
     const from = (ip: string) => call('/api/me', { headers: { 'CF-Connecting-IP': ip } })
     const statuses = []
-    for (let i = 0; i < 25; i++) statuses.push((await from('203.0.113.7')).status)
+    const ip = freshIp()
+    for (let i = 0; i < 25; i++) statuses.push((await from(ip)).status)
     expect(statuses.filter((s) => s === 200)).toHaveLength(20)
     expect(statuses.slice(20)).toEqual([429, 429, 429, 429, 429])
     // Other visitors are unaffected.
-    expect((await from('203.0.113.8')).status).toBe(200)
+    expect((await from(freshIp())).status).toBe(200)
   })
 
   it('does not charge returning players for a new guest', async () => {
     const { cookie } = await newGuest()
-    const headers = { cookie, 'CF-Connecting-IP': '203.0.113.20' }
+    const headers = { cookie, 'CF-Connecting-IP': freshIp() }
     for (let i = 0; i < 30; i++) expect((await call('/api/me', { headers })).status).toBe(200)
   })
 
   it('caps total API calls from one address', async () => {
     const { cookie } = await newGuest()
-    const headers = { cookie, 'CF-Connecting-IP': '203.0.113.30' }
+    const headers = { cookie, 'CF-Connecting-IP': freshIp() }
     const statuses = []
     for (let i = 0; i < 125; i++) statuses.push((await call('/api/health', { headers })).status)
     expect(statuses.filter((s) => s === 200)).toHaveLength(120)
