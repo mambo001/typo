@@ -26,16 +26,19 @@ To race yourself, open the room link in a second browser profile or a private wi
 
 ## Deploy
 
-Not deployed yet. The steps below are the intended path; `cf deploy --prebuilt --dry-run` passes, but the real commands have not been run.
+Live at https://keydash.reubenmark.workers.dev
 
 ```sh
-pnpm exec cf auth login
-pnpm run deploy                               # builds, then uploads; creates the D1 database on first run
-pnpm exec cf d1 list                          # find the new database's ID
-pnpm exec cf d1 migrations apply <DATABASE_ID>
+pnpm exec cf auth login     # once per machine
+pnpm run deploy             # builds, then uploads
 ```
 
-The API returns errors until the migrations have been applied. For later schema changes, apply the migration before deploying the code that needs it.
+The first deploy created the D1 database. For schema changes, apply the migration before deploying the code that needs it:
+
+```sh
+pnpm exec cf d1 list                              # find the keydash database ID
+pnpm exec cf d1 migrations apply <DATABASE_ID>
+```
 
 ## How the game stays fair
 
