@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import {
+  CLOSE_IDLE,
   CLOSE_REPLACED,
   CLOSE_ROOM_FULL,
   CLOSE_ROOM_LOCKED,
@@ -7,6 +8,7 @@ import {
   MAX_PLAYERS,
   PUBLIC_WAIT_MS,
   RACE_MAX_MS,
+  ROOM_IDLE_MS,
   type ClientMessage,
   type ErrorCode,
   type Phase,
@@ -43,6 +45,8 @@ interface Room {
   startsAt: number | null
   endsAt: number | null
   lobbyEndsAt: number | null
+  // When an untouched lobby or results screen gets shut down.
+  idleAt: number | null
   saved: boolean
 }
 
@@ -53,6 +57,9 @@ interface Attachment {
 }
 
 const ROOM_KEY = 'room'
+// Flood protection: a real client sends about four messages a second.
+const MAX_MESSAGE_CHARS = 256
+const MAX_MESSAGES_PER_SECOND = 30
 
 /**
  * One race room. Everything structural (who is in the room, the phase, the
@@ -62,6 +69,8 @@ const ROOM_KEY = 'room'
  */
 export class RaceRoom extends DurableObject<Env> {
   private room: Room | null
+  // Per-socket message counts for the current second. Fine to lose on hibernation.
+  private traffic = new Map<WebSocket, { second: number; count: number }>()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -70,7 +79,7 @@ export class RaceRoom extends DurableObject<Env> {
   }
 
   // Creates the room if it does not exist yet. Safe to call repeatedly.
-  init(roomId: string, kind: RoomKind): void {
+  async init(roomId: string, kind: RoomKind): Promise<void> {
     if (this.room) return
     this.room = {
       roomId,
@@ -83,9 +92,20 @@ export class RaceRoom extends DurableObject<Env> {
       startsAt: null,
       endsAt: null,
       lobbyEndsAt: null,
+      idleAt: null,
       saved: false,
     }
+    // Public lobbies run on their own timer; private ones could sit forever.
+    if (kind === 'private') await this.armIdle()
     this.save()
+  }
+
+  // Shuts the room down if nobody is connected. Returns whether it is gone.
+  async closeIfEmpty(): Promise<boolean> {
+    if (!this.room) return true
+    if (this.connectedIds().size > 0) return false
+    await this.shutDown(CLOSE_IDLE, false)
+    return true
   }
 
   info(): RoomInfo | null {
@@ -109,6 +129,7 @@ export class RaceRoom extends DurableObject<Env> {
 
     const { 0: client, 1: server } = new WebSocketPair()
     const existing = room.players.find((p) => p.id === playerId)
+    const wasEmpty = this.connectedIds().size === 0
 
     if (!existing) {
       const joinable = room.phase === 'lobby' || (room.phase === 'finished' && room.kind === 'private')
@@ -144,6 +165,7 @@ export class RaceRoom extends DurableObject<Env> {
 
     this.ctx.acceptWebSocket(server, [playerId])
     server.serializeAttachment({ playerId } satisfies Attachment)
+    if (wasEmpty) await this.tellMatchmaker((m) => m.roomOccupancy(room.roomId, true))
 
     if (room.kind === 'public' && room.phase === 'lobby') {
       if (room.players.length >= MAX_PLAYERS) {
@@ -164,6 +186,10 @@ export class RaceRoom extends DurableObject<Env> {
     const room = this.room
     const { playerId } = ws.deserializeAttachment() as Attachment
     if (!room || !playerId) return
+    if (this.isFlooding(ws, raw)) {
+      ws.close(1008, 'too many messages')
+      return
+    }
     const player = room.players.find((p) => p.id === playerId)
     if (!player) return
 
@@ -190,6 +216,8 @@ export class RaceRoom extends DurableObject<Env> {
         if (room.kind !== 'private' || room.phase !== 'finished') return this.sendError(ws, 'not_allowed')
         if (room.hostId !== playerId) return this.sendError(ws, 'not_host')
         this.resetToLobby()
+        await this.armIdle()
+        this.save()
         this.broadcastState()
         return
       }
@@ -237,6 +265,12 @@ export class RaceRoom extends DurableObject<Env> {
     const now = Date.now()
     await this.tick(now)
 
+    const resting = room.phase === 'lobby' || room.phase === 'finished'
+    if (resting && room.idleAt !== null && now >= room.idleAt) {
+      await this.shutDown(CLOSE_IDLE, true)
+      return
+    }
+
     if (room.phase === 'lobby' && room.kind === 'public' && room.lobbyEndsAt !== null && now >= room.lobbyEndsAt) {
       if (this.connectedIds().size > 0) {
         await this.startCountdown(now)
@@ -273,6 +307,7 @@ export class RaceRoom extends DurableObject<Env> {
     room.startsAt = now + COUNTDOWN_MS
     room.endsAt = room.startsAt + RACE_MAX_MS
     room.lobbyEndsAt = null
+    room.idleAt = null
     room.saved = false
     // Anyone who left before the start is not part of this race.
     const connected = this.connectedIds()
@@ -280,18 +315,53 @@ export class RaceRoom extends DurableObject<Env> {
     this.fixHost()
     this.save()
     await this.ctx.storage.setAlarm(room.startsAt)
-    if (room.kind === 'public') await this.tellMatchmakerClosed()
+    // Stop the matchmaker from sending more players to a room that has locked.
+    if (room.kind === 'public') await this.tellMatchmaker((m) => m.roomClosed(room.roomId))
   }
 
-  // Stops the matchmaker from sending more players to a room that has locked.
-  private async tellMatchmakerClosed(): Promise<void> {
+  private async tellMatchmaker(call: (m: DurableObjectStub<Matchmaker>) => unknown): Promise<void> {
     try {
       const ns = this.env.MATCHMAKER as unknown as DurableObjectNamespace<Matchmaker>
-      await ns.getByName('global').roomClosed(this.room!.roomId)
+      await call(ns.getByName('global'))
     } catch (err) {
-      // Not fatal: late arrivals are refused by the room and simply retry.
+      // Not fatal: the matchmaker double-checks with the room before acting.
       console.error('Failed to notify matchmaker', err)
     }
+  }
+
+  // Starts the clock on an untouched lobby or results screen.
+  private async armIdle(): Promise<void> {
+    this.room!.idleAt = Date.now() + ROOM_IDLE_MS
+    await this.ctx.storage.setAlarm(this.room!.idleAt)
+  }
+
+  // Closes every socket and erases the room, freeing its slot.
+  private async shutDown(code: number, notify: boolean): Promise<void> {
+    const roomId = this.room!.roomId
+    this.room = null
+    for (const ws of this.ctx.getWebSockets()) {
+      this.send(ws, { t: 'refused', code })
+      try {
+        ws.close(code, 'room closed')
+      } catch {
+        // Already closed.
+      }
+    }
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+    if (notify) await this.tellMatchmaker((m) => m.roomReleased(roomId))
+  }
+
+  private isFlooding(ws: WebSocket, raw: string | ArrayBuffer): boolean {
+    const size = typeof raw === 'string' ? raw.length : raw.byteLength
+    if (size > MAX_MESSAGE_CHARS) return true
+    const second = Math.floor(Date.now() / 1000)
+    const seen = this.traffic.get(ws)
+    if (!seen || seen.second !== second) {
+      this.traffic.set(ws, { second, count: 1 })
+      return false
+    }
+    return ++seen.count > MAX_MESSAGES_PER_SECOND
   }
 
   private async finishPlayer(player: RoomPlayer, passageLength: number, now: number): Promise<void> {
@@ -308,8 +378,8 @@ export class RaceRoom extends DurableObject<Env> {
   private async endRace(): Promise<void> {
     const room = this.room!
     room.phase = 'finished'
+    await this.armIdle()
     this.save()
-    await this.ctx.storage.deleteAlarm()
     this.broadcastState()
 
     if (room.saved) return
@@ -355,9 +425,11 @@ export class RaceRoom extends DurableObject<Env> {
   private async handleGone(ws: WebSocket): Promise<void> {
     const room = this.room
     const { playerId } = (ws.deserializeAttachment() ?? { playerId: null }) as Attachment
+    this.traffic.delete(ws)
     if (!room || !playerId) return
     // Another tab for the same player may still be connected.
     if (this.connectedIds(ws).has(playerId)) return
+    if (this.connectedIds(ws).size === 0) await this.tellMatchmaker((m) => m.roomOccupancy(room.roomId, false))
 
     const now = Date.now()
     await this.tick(now)

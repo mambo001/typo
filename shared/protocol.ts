@@ -5,6 +5,12 @@ export const COUNTDOWN_MS = 4000
 // How long a public room waits for more players after the first one joins.
 export const PUBLIC_WAIT_MS = 8000
 export const RACE_MAX_MS = 150_000
+// Abuse limits. Small on purpose while the game is new.
+export const MAX_ACTIVE_ROOMS = 3
+// A lobby or results screen that sits untouched this long is shut down.
+export const ROOM_IDLE_MS = 10 * 60_000
+// How long a room with nobody connected keeps its slot.
+export const EMPTY_ROOM_GRACE_MS = 60_000
 export const NAME_MIN = 2
 export const NAME_MAX = 20
 
@@ -76,6 +82,7 @@ export type ErrorCode = 'not_host' | 'bad_message' | 'not_allowed'
 export const CLOSE_ROOM_FULL = 4001
 export const CLOSE_ROOM_LOCKED = 4002
 export const CLOSE_REPLACED = 4003
+export const CLOSE_IDLE = 4004
 
 export interface Me {
   id: string

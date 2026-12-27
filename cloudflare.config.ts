@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => ({
       DB: bindings.d1({ name: 'keydash', id: mode === 'production' ? undefined : LOCAL_DB_ID }),
       RACE_ROOM: bindings.durableObject({ worker: 'keydash', exportName: 'RaceRoom' }),
       MATCHMAKER: bindings.durableObject({ worker: 'keydash', exportName: 'Matchmaker' }),
+      // Per-IP request budgets. See worker/limits.ts for where each applies.
+      API_LIMIT: bindings.rateLimit({ namespace: '1001', simple: { limit: 120, period: 60 } }),
+      CREATE_LIMIT: bindings.rateLimit({ namespace: '1002', simple: { limit: 20, period: 60 } }),
     },
     exports: {
       RaceRoom: exports.durableObject({ storage: 'sqlite' }),

@@ -1,5 +1,7 @@
-import { exports } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { env, exports } from 'cloudflare:workers'
 import type { ClientMessage, Me, RoomSnapshot, ServerMessage } from '../shared/protocol.ts'
+import { matchmakerStub } from '../worker/index.ts'
 
 export const BASE = 'http://example.com'
 
@@ -7,7 +9,20 @@ export const BASE = 'http://example.com'
 export function call(path: string, init?: RequestInit): Promise<Response> {
   const worker = exports.default
   if (!worker) throw new Error('Worker has no default export')
-  return worker.fetch(new Request(`${BASE}${path}`, init))
+  // Each request comes from its own address unless the test picks one, so
+  // per-IP rate limits only trip in the tests that are about them.
+  const headers = new Headers(init?.headers)
+  if (!headers.has('CF-Connecting-IP')) headers.set('CF-Connecting-IP', `test-${crypto.randomUUID()}`)
+  return worker.fetch(new Request(`${BASE}${path}`, { ...init, headers }))
+}
+
+// Forgets every tracked room, so each test starts with all slots free.
+export async function clearRooms(): Promise<void> {
+  await runInDurableObject(matchmakerStub(env), (instance) => {
+    const state = instance as unknown as { rooms: Record<string, unknown>; open: unknown }
+    state.rooms = {}
+    state.open = null
+  })
 }
 
 export async function newGuest(): Promise<{ me: Me; cookie: string }> {

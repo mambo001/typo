@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import type { Me } from '../shared/protocol.ts'
 import { createPlayer, getPlayerBySession } from './db.ts'
+import { limitCreate } from './limits.ts'
 
 const COOKIE = 'kd_session'
 const MAX_AGE_S = 400 * 24 * 60 * 60
@@ -39,6 +40,7 @@ export async function currentPlayer(c: Context<{ Bindings: Env }>): Promise<Me |
 export async function ensurePlayer(c: Context<{ Bindings: Env }>): Promise<Me> {
   const existing = await currentPlayer(c)
   if (existing) return existing
+  await limitCreate(c)
 
   const token = toHex(crypto.getRandomValues(new Uint8Array(32)))
   const me = await createPlayer(c.env.DB, randomName(), await hashToken(token))

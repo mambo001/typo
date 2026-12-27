@@ -1,6 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   CLOSE_REPLACED,
   CLOSE_ROOM_FULL,
@@ -8,9 +8,12 @@ import {
   MAX_PLAYERS,
   type ServerMessage,
 } from '../shared/protocol.ts'
-import { randomCode, roomStub } from '../worker/index.ts'
+import { randomCode } from '../worker/ids.ts'
+import { roomStub } from '../worker/index.ts'
 import type { RaceRoom } from '../worker/race-room.ts'
-import { call, connect, newGuest, type TestSocket } from './helpers.ts'
+import { call, clearRooms, connect, newGuest, type TestSocket } from './helpers.ts'
+
+beforeEach(clearRooms)
 
 type ErrorMessage = Extract<ServerMessage, { t: 'error' }>
 const isError = (m: ServerMessage): m is ErrorMessage => m.t === 'error'
@@ -30,7 +33,7 @@ async function createPublicRoom(): Promise<string> {
 async function rewind(roomId: string, ms: number): Promise<void> {
   await runInDurableObject(roomStub(env, roomId), (instance: RaceRoom) => {
     const room = (instance as unknown as { room: Record<string, number | null> }).room
-    for (const key of ['startsAt', 'endsAt', 'lobbyEndsAt']) {
+    for (const key of ['startsAt', 'endsAt', 'lobbyEndsAt', 'idleAt']) {
       if (room[key] !== null) room[key] = (room[key] as number) - ms
     }
   })
