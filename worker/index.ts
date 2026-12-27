@@ -47,7 +47,7 @@ app.get('/api/leaderboard', async (c) => {
   const period = c.req.query('period') as LeaderboardPeriod
   if (!PERIODS.includes(period)) return c.json({ error: 'bad_period' }, 400)
 
-  const cacheKey = new Request(`https://keydash.internal/leaderboard/${period}`)
+  const cacheKey = new Request(`https://typo.internal/leaderboard/${period}`)
   const cached = await caches.default.match(cacheKey)
   if (cached) return cached
 

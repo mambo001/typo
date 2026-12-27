@@ -1,4 +1,4 @@
-# keydash
+# typo
 
 Multiplayer typing races on Cloudflare. Play with friends through a private room link, or get matched with whoever is online. No account needed: a guest identity is created on first visit and keeps your records.
 
@@ -26,7 +26,7 @@ To race yourself, open the room link in a second browser profile or a private wi
 
 ## Deploy
 
-Live at https://keydash.reubenmark.workers.dev
+Live at https://typo.reubenmark.workers.dev
 
 ```sh
 pnpm exec cf auth login     # once per machine
@@ -36,7 +36,7 @@ pnpm run deploy             # builds, then uploads
 The first deploy created the D1 database. For schema changes, apply the migration before deploying the code that needs it:
 
 ```sh
-pnpm exec cf d1 list                              # find the keydash database ID
+pnpm exec cf d1 list                              # find the typo database ID
 pnpm exec cf d1 migrations apply <DATABASE_ID>
 ```
 

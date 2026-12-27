@@ -26,7 +26,7 @@ describe('guest identity', () => {
 
   it('ignores a forged cookie and issues a fresh guest', async () => {
     const res = await call(`/api/me`, {
-      headers: { cookie: `kd_session=${'a'.repeat(64)}` },
+      headers: { cookie: `typo_session=${'a'.repeat(64)}` },
     })
     expect(res.headers.get('set-cookie')).not.toBeNull()
   })

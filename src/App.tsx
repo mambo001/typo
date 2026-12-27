@@ -14,7 +14,7 @@ function Shell() {
       <Header />
       <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-16">
         {error ? (
-          <Notice title="Could not reach keydash">
+          <Notice title="Could not reach typo">
             <p className="text-muted">Check your connection, then reload the page.</p>
           </Notice>
         ) : (

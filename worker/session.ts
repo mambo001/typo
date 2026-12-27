@@ -4,7 +4,7 @@ import type { Me } from '../shared/protocol.ts'
 import { createPlayer, getPlayerBySession } from './db.ts'
 import { limitCreate } from './limits.ts'
 
-const COOKIE = 'kd_session'
+const COOKIE = 'typo_session'
 const MAX_AGE_S = 400 * 24 * 60 * 60
 
 const ADJECTIVES = ['Swift', 'Quiet', 'Bold', 'Lucky', 'Clever', 'Nimble', 'Mellow', 'Brisk', 'Sunny', 'Witty', 'Calm', 'Keen']

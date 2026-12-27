@@ -84,7 +84,7 @@ export function Header() {
   return (
     <header className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-2 gap-y-3 px-5 py-5">
       <Link to="/" className="mr-3 flex items-center gap-1 font-mono text-lg font-bold tracking-tight">
-        keydash
+        typo
         <span className="animate-caret inline-block h-5 w-2 rounded-[2px] bg-accent-text" />
       </Link>
       <nav className="order-last -mx-1 flex w-full items-center gap-1 sm:order-none sm:mx-0 sm:w-auto">

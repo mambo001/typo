@@ -1,6 +1,6 @@
 import type { Passage } from '../shared/protocol.ts'
 
-const SOURCE = 'keydash originals'
+const SOURCE = 'typo originals'
 
 // Original passages written for this project. Plain ASCII only, so every
 // character can be typed on a standard keyboard without special input.
