@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import type { Profile } from '../../shared/protocol.ts'
 import { Button, Card, Kbd, Stat } from '../components/ui.tsx'
-import { api } from '../lib/api.ts'
+import { api, explain } from '../lib/api.ts'
 import { fmtPct, fmtWpm } from '../lib/format.ts'
 import { useMe } from '../lib/me.tsx'
 
@@ -10,7 +10,7 @@ export function Home() {
   const navigate = useNavigate()
   const { me } = useMe()
   const [busy, setBusy] = useState<'quick' | 'private' | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [profile, setProfile] = useState<Profile | null>(null)
 
@@ -29,12 +29,12 @@ export function Home() {
   const enter = async (kind: 'quick' | 'private') => {
     if (busy) return
     setBusy(kind)
-    setFailed(false)
+    setFailure(null)
     try {
       const { roomId } = kind === 'quick' ? await api.quickRace() : await api.createRoom()
       navigate(`/r/${roomId}`)
-    } catch {
-      setFailed(true)
+    } catch (err) {
+      setFailure(explain(err))
       setBusy(null)
     }
   }
@@ -114,7 +114,11 @@ export function Home() {
         </Card>
       </div>
 
-      {failed && <p className="text-sm text-danger">Could not start a race. Check your connection and try again.</p>}
+      {failure && (
+        <p role="alert" className="text-sm text-danger">
+          {failure}
+        </p>
+      )}
 
       {profile && profile.races > 0 && (
         <div className="flex flex-wrap gap-x-14 gap-y-6 border-t border-line pt-8">

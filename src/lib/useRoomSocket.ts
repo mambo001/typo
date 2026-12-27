@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react'
 import {
+  CLOSE_IDLE,
   CLOSE_REPLACED,
   CLOSE_ROOM_FULL,
   CLOSE_ROOM_LOCKED,
@@ -62,7 +63,7 @@ function reducer(state: State, action: Action): State {
   }
 }
 
-const FINAL_CODES = new Set([CLOSE_ROOM_FULL, CLOSE_ROOM_LOCKED, CLOSE_REPLACED])
+const FINAL_CODES = new Set([CLOSE_ROOM_FULL, CLOSE_ROOM_LOCKED, CLOSE_REPLACED, CLOSE_IDLE])
 const MAX_RETRIES = 6
 const PING_MS = 30_000
 

@@ -10,6 +10,15 @@ export class ApiError extends Error {
   }
 }
 
+// A short explanation of a failed request, for showing to the player.
+export function explain(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.code === 'rooms_full') return 'Every room is in use right now. Try again in a minute.'
+    if (err.status === 429) return 'Too many requests from your network. Wait a minute and try again.'
+  }
+  return 'Could not start a race. Check your connection and try again.'
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init)
   if (!res.ok) {

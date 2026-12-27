@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import {
+  CLOSE_IDLE,
   CLOSE_REPLACED,
   CLOSE_ROOM_FULL,
   type ClientMessage,
@@ -11,7 +12,7 @@ import { PassageView } from '../components/PassageView.tsx'
 import { RaceTrack } from '../components/RaceTrack.tsx'
 import { Results } from '../components/Results.tsx'
 import { Button, Card, Kbd, Notice, Stat } from '../components/ui.tsx'
-import { api, ApiError } from '../lib/api.ts'
+import { api, ApiError, explain } from '../lib/api.ts'
 import { fmtClock, fmtPct, fmtWpm } from '../lib/format.ts'
 import { useMe } from '../lib/me.tsx'
 import { applyInput, typingPos, type TypingState } from '../lib/typing.ts'
@@ -38,16 +39,20 @@ function useEnter(action: (() => void) | null) {
 function useQuickRace() {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const go = useCallback(async () => {
     setBusy(true)
+    setFailure(null)
     try {
       const { roomId } = await api.quickRace()
       navigate(`/r/${roomId}`, { replace: true })
+    } catch (err) {
+      setFailure(explain(err))
     } finally {
       setBusy(false)
     }
   }, [navigate])
-  return { go, busy }
+  return { go, busy, failure }
 }
 
 function InviteLink({ roomId }: { roomId: string }) {
@@ -285,6 +290,11 @@ function FinishedActions({ state, you, send }: { state: RoomSnapshot; you: strin
       <Link to="/" className="ml-auto rounded-xl px-4 py-2.5 text-sm text-muted transition hover:bg-surface-2 hover:text-ink">
         Leave room
       </Link>
+      {quick.failure && (
+        <p role="alert" className="w-full text-sm text-danger">
+          {quick.failure}
+        </p>
+      )}
     </div>
   )
 }
@@ -296,11 +306,34 @@ function ConnectedRoom({ roomId }: { roomId: string }) {
   const isPublic = roomId.startsWith('pub-')
 
   // A public room that filled or started while we were on the way: try another.
-  const requeue = conn.status === 'refused' && conn.closeCode !== CLOSE_REPLACED && isPublic
+  const requeue =
+    conn.status === 'refused' && conn.closeCode !== CLOSE_REPLACED && conn.closeCode !== CLOSE_IDLE && isPublic
   const { go: requeueGo } = quick
   useEffect(() => {
     if (requeue) void requeueGo()
   }, [requeue, requeueGo])
+
+  if (requeue && quick.failure) {
+    return (
+      <Notice title="No race available">
+        <p className="text-muted">{quick.failure}</p>
+        <Link to="/" className="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink">
+          Back home
+        </Link>
+      </Notice>
+    )
+  }
+
+  if (conn.status === 'refused' && conn.closeCode === CLOSE_IDLE) {
+    return (
+      <Notice title="Room closed">
+        <p className="text-muted">This room sat idle for a while, so it was closed to make space for others.</p>
+        <Link to="/" className="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink">
+          Start a new race
+        </Link>
+      </Notice>
+    )
+  }
 
   if (conn.status === 'refused' && !requeue) {
     if (conn.closeCode === CLOSE_REPLACED) {
