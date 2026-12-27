@@ -8,6 +8,7 @@ import {
   type RoomSnapshot,
   type ServerMessage,
 } from '../../shared/protocol.ts'
+import { startHeartbeat } from './heartbeat.ts'
 
 export type SocketStatus = 'connecting' | 'open' | 'reconnecting' | 'refused' | 'lost'
 
@@ -65,7 +66,6 @@ function reducer(state: State, action: Action): State {
 
 const FINAL_CODES = new Set([CLOSE_ROOM_FULL, CLOSE_ROOM_LOCKED, CLOSE_REPLACED, CLOSE_IDLE])
 const MAX_RETRIES = 6
-const PING_MS = 30_000
 
 // Keeps a WebSocket open to a race room, reconnecting after network drops.
 export function useRoomSocket(roomId: string, enabled: boolean): RoomConnection {
@@ -77,18 +77,43 @@ export function useRoomSocket(roomId: string, enabled: boolean): RoomConnection 
     let stopped = false
     let retries = 0
     let retryTimer: ReturnType<typeof setTimeout> | undefined
-    let pingTimer: ReturnType<typeof setInterval> | undefined
+    let heartbeat: ReturnType<typeof startHeartbeat> | undefined
 
     const open = () => {
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
       const ws = new WebSocket(`${scheme}://${location.host}/api/rooms/${roomId}/ws`)
       socketRef.current = ws
 
-      ws.onopen = () => {
-        pingTimer = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('ping'), PING_MS)
-      }
       let refused = false
+      let gone = false
+      const handleGone = (code: number) => {
+        if (gone) return
+        gone = true
+        heartbeat?.stop()
+        if (stopped || refused) return
+        if (FINAL_CODES.has(code)) {
+          dispatch({ type: 'status', status: 'refused', closeCode: code })
+        } else if (retries >= MAX_RETRIES) {
+          dispatch({ type: 'status', status: 'lost' })
+        } else {
+          dispatch({ type: 'status', status: 'reconnecting' })
+          retryTimer = setTimeout(open, Math.min(4000, 300 * 2 ** retries++))
+        }
+      }
+
+      ws.onopen = () => {
+        heartbeat = startHeartbeat(
+          () => ws.readyState === WebSocket.OPEN && ws.send('ping'),
+          () => {
+            ws.close()
+            // On a dead connection the close event can take a minute to fire.
+            handleGone(1006)
+          },
+        )
+      }
       ws.onmessage = (event) => {
+        if (gone) return
+        heartbeat?.heard()
         if (event.data === 'pong') return
         retries = 0
         const msg = JSON.parse(event.data as string) as ServerMessage
@@ -100,25 +125,14 @@ export function useRoomSocket(roomId: string, enabled: boolean): RoomConnection 
         }
         dispatch({ type: 'message', msg, receivedAt: Date.now() })
       }
-      ws.onclose = (event) => {
-        clearInterval(pingTimer)
-        if (stopped || refused) return
-        if (FINAL_CODES.has(event.code)) {
-          dispatch({ type: 'status', status: 'refused', closeCode: event.code })
-        } else if (retries >= MAX_RETRIES) {
-          dispatch({ type: 'status', status: 'lost' })
-        } else {
-          dispatch({ type: 'status', status: 'reconnecting' })
-          retryTimer = setTimeout(open, Math.min(4000, 300 * 2 ** retries++))
-        }
-      }
+      ws.onclose = (event) => handleGone(event.code)
     }
     open()
 
     return () => {
       stopped = true
       clearTimeout(retryTimer)
-      clearInterval(pingTimer)
+      heartbeat?.stop()
       socketRef.current?.close(1000, 'left')
       socketRef.current = null
     }
