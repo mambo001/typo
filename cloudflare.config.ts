@@ -17,9 +17,11 @@ export default defineConfig(({ mode }) => ({
     env: {
       DB: bindings.d1({ name: 'keydash', id: mode === 'production' ? undefined : LOCAL_DB_ID }),
       RACE_ROOM: bindings.durableObject({ worker: 'keydash', exportName: 'RaceRoom' }),
+      MATCHMAKER: bindings.durableObject({ worker: 'keydash', exportName: 'Matchmaker' }),
     },
     exports: {
       RaceRoom: exports.durableObject({ storage: 'sqlite' }),
+      Matchmaker: exports.durableObject({ storage: 'sqlite' }),
     },
   },
 }))

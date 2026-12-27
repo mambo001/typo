@@ -17,6 +17,7 @@ import {
 } from '../shared/protocol.ts'
 import { accuracy, checkProgress, wpm } from '../shared/scoring.ts'
 import { saveRace } from './db.ts'
+import type { Matchmaker } from './matchmaker.ts'
 import { getPassage, randomPassage } from './passages.ts'
 
 interface RoomPlayer {
@@ -279,6 +280,18 @@ export class RaceRoom extends DurableObject<Env> {
     this.fixHost()
     this.save()
     await this.ctx.storage.setAlarm(room.startsAt)
+    if (room.kind === 'public') await this.tellMatchmakerClosed()
+  }
+
+  // Stops the matchmaker from sending more players to a room that has locked.
+  private async tellMatchmakerClosed(): Promise<void> {
+    try {
+      const ns = this.env.MATCHMAKER as unknown as DurableObjectNamespace<Matchmaker>
+      await ns.getByName('global').roomClosed(this.room!.roomId)
+    } catch (err) {
+      // Not fatal: late arrivals are refused by the room and simply retry.
+      console.error('Failed to notify matchmaker', err)
+    }
   }
 
   private async finishPlayer(player: RoomPlayer, passageLength: number, now: number): Promise<void> {

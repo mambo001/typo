@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { LeaderboardPeriod } from '../shared/protocol.ts'
 import { cleanName } from '../shared/scoring.ts'
 import { getLeaderboard, getProfile, renamePlayer } from './db.ts'
+import type { Matchmaker } from './matchmaker.ts'
 import type { RaceRoom } from './race-room.ts'
 import { currentPlayer, ensurePlayer } from './session.ts'
 
@@ -37,6 +38,10 @@ export function roomStub(env: Env, roomId: string): DurableObjectStub<RaceRoom> 
   return (env.RACE_ROOM as unknown as DurableObjectNamespace<RaceRoom>).getByName(roomId)
 }
 
+export function matchmakerStub(env: Env): DurableObjectStub<Matchmaker> {
+  return (env.MATCHMAKER as unknown as DurableObjectNamespace<Matchmaker>).getByName('global')
+}
+
 // Private rooms get a short code that is easy to read out loud.
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 const ROOM_ID = /^([a-z0-9]{6}|pub-[a-z0-9]{12})$/
@@ -51,6 +56,11 @@ app.post('/api/rooms', async (c) => {
   const roomId = randomCode(6)
   await roomStub(c.env, roomId).init(roomId, 'private')
   return c.json({ roomId })
+})
+
+app.post('/api/quick-race', async (c) => {
+  await ensurePlayer(c)
+  return c.json({ roomId: await matchmakerStub(c.env).findRoom() })
 })
 
 app.get('/api/rooms/:id', async (c) => {
@@ -82,6 +92,7 @@ app.get('/api/rooms/:id/ws', async (c) => {
 
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404))
 
+export { Matchmaker } from './matchmaker.ts'
 export { RaceRoom } from './race-room.ts'
 
 export default app
