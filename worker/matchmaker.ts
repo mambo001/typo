@@ -15,7 +15,7 @@ interface OpenRoom {
   roomId: string
   // Players sent to this room so far. Some may never connect, which only
   // means the room is retired a little early.
-  reserved: number
+  seats: string[]
 }
 
 const ROOMS_KEY = 'rooms'
@@ -34,7 +34,9 @@ export class Matchmaker extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.rooms = ctx.storage.kv.get<Record<string, TrackedRoom>>(ROOMS_KEY) ?? {}
-    this.open = ctx.storage.kv.get<OpenRoom>(OPEN_KEY) ?? null
+    const open = ctx.storage.kv.get<OpenRoom>(OPEN_KEY)
+    // Older versions stored a plain count instead of the list.
+    this.open = open?.seats ? open : null
   }
 
   // Returns a private room for this player, or null when every slot is taken.
@@ -48,16 +50,20 @@ export class Matchmaker extends DurableObject<Env> {
   }
 
   // Returns the public room to join, or null when every slot is taken.
-  async findRoom(): Promise<string | null> {
+  async findRoom(playerId: string): Promise<string | null> {
     await this.prune()
-    if (this.open && this.rooms[this.open.roomId] && this.open.reserved < MAX_PLAYERS) {
-      this.open.reserved++
-      this.save()
-      return this.open.roomId
+    if (this.open && this.rooms[this.open.roomId]) {
+      const { roomId, seats } = this.open
+      if (seats.includes(playerId)) return roomId
+      if (seats.length < MAX_PLAYERS) {
+        seats.push(playerId)
+        this.save()
+        return roomId
+      }
     }
     if (this.isFull()) return null
     const roomId = await this.track(`pub-${randomCode(12)}`, 'public', null)
-    this.open = { roomId, reserved: 1 }
+    this.open = { roomId, seats: [playerId] }
     this.save()
     return roomId
   }
@@ -111,7 +117,14 @@ export class Matchmaker extends DurableObject<Env> {
       if (await this.roomStub(roomId).closeIfEmpty()) this.forget(roomId)
       else if (this.rooms[roomId]) this.rooms[roomId].emptySince = null
     }
-    if (stale.length > 0) this.save()
+    // A room whose "everyone left" notice got lost would hold its slot for good,
+    // so check on the supposedly busy ones before turning anybody away.
+    if (this.isFull()) {
+      for (const [roomId, room] of Object.entries(this.rooms)) {
+        if (room.emptySince === null && !(await this.roomStub(roomId).isOccupied())) room.emptySince = now
+      }
+    }
+    this.save()
   }
 
   private forget(roomId: string): void {

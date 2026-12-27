@@ -9,6 +9,7 @@ import {
   PUBLIC_WAIT_MS,
   RACE_MAX_MS,
   ROOM_IDLE_MS,
+  STARTED_ROOM_GRACE_MS,
   type ClientMessage,
   type ErrorCode,
   type Phase,
@@ -47,6 +48,8 @@ interface Room {
   lobbyEndsAt: number | null
   // When an untouched lobby or results screen gets shut down.
   idleAt: number | null
+  // When a quick race that everyone left gets shut down.
+  closeAt: number | null
   saved: boolean
 }
 
@@ -93,11 +96,16 @@ export class RaceRoom extends DurableObject<Env> {
       endsAt: null,
       lobbyEndsAt: null,
       idleAt: null,
+      closeAt: null,
       saved: false,
     }
-    // Public lobbies run on their own timer; private ones could sit forever.
-    if (kind === 'private') await this.armIdle()
+    this.resetIdle()
+    await this.arm()
     this.save()
+  }
+
+  isOccupied(): boolean {
+    return this.connectedIds().size > 0
   }
 
   // Shuts the room down if nobody is connected. Returns whether it is gone.
@@ -170,11 +178,13 @@ export class RaceRoom extends DurableObject<Env> {
     if (room.kind === 'public' && room.phase === 'lobby') {
       if (room.players.length >= MAX_PLAYERS) {
         await this.startCountdown(now)
-      } else if (room.lobbyEndsAt === null) {
-        room.lobbyEndsAt = now + PUBLIC_WAIT_MS
-        await this.ctx.storage.setAlarm(room.lobbyEndsAt)
+      } else {
+        room.lobbyEndsAt ??= now + PUBLIC_WAIT_MS
+        this.resetIdle()
       }
     }
+    room.closeAt = null
+    await this.arm()
 
     this.fixHost()
     this.save()
@@ -216,7 +226,8 @@ export class RaceRoom extends DurableObject<Env> {
         if (room.kind !== 'private' || room.phase !== 'finished') return this.sendError(ws, 'not_allowed')
         if (room.hostId !== playerId) return this.sendError(ws, 'not_host')
         this.resetToLobby()
-        await this.armIdle()
+        this.resetIdle()
+        await this.arm()
         this.save()
         this.broadcastState()
         return
@@ -270,6 +281,10 @@ export class RaceRoom extends DurableObject<Env> {
       await this.shutDown(CLOSE_IDLE, true)
       return
     }
+    if (room.closeAt && now >= room.closeAt && !this.isOccupied()) {
+      await this.shutDown(CLOSE_IDLE, true)
+      return
+    }
 
     if (room.phase === 'lobby' && room.kind === 'public' && room.lobbyEndsAt !== null && now >= room.lobbyEndsAt) {
       if (this.connectedIds().size > 0) {
@@ -277,14 +292,14 @@ export class RaceRoom extends DurableObject<Env> {
       } else {
         room.lobbyEndsAt = null
         this.save()
+        // The sockets went away without a close event, so nobody has said so yet.
+        await this.tellMatchmaker((m) => m.roomOccupancy(room.roomId, false))
       }
       this.broadcastState()
     } else if (room.phase === 'racing' && now >= room.endsAt!) {
       await this.endRace()
-    } else if (room.phase === 'countdown' || room.phase === 'racing') {
-      // Woke early: re-arm for the next deadline.
-      await this.ctx.storage.setAlarm(room.phase === 'countdown' ? room.startsAt! : room.endsAt!)
     }
+    await this.arm()
   }
 
   // Moves countdown to racing once the start time has passed. Called at the
@@ -294,7 +309,7 @@ export class RaceRoom extends DurableObject<Env> {
     if (!room || room.phase !== 'countdown' || now < room.startsAt!) return
     room.phase = 'racing'
     this.save()
-    await this.ctx.storage.setAlarm(room.endsAt!)
+    await this.arm()
     this.broadcastState()
   }
 
@@ -314,7 +329,7 @@ export class RaceRoom extends DurableObject<Env> {
     room.players = room.players.filter((p) => connected.has(p.id))
     this.fixHost()
     this.save()
-    await this.ctx.storage.setAlarm(room.startsAt)
+    await this.arm()
     // Stop the matchmaker from sending more players to a room that has locked.
     if (room.kind === 'public') await this.tellMatchmaker((m) => m.roomClosed(room.roomId))
   }
@@ -329,10 +344,18 @@ export class RaceRoom extends DurableObject<Env> {
     }
   }
 
-  // Starts the clock on an untouched lobby or results screen.
-  private async armIdle(): Promise<void> {
+  // Restarts the clock on an untouched lobby or results screen.
+  private resetIdle(): void {
     this.room!.idleAt = Date.now() + ROOM_IDLE_MS
-    await this.ctx.storage.setAlarm(this.room!.idleAt)
+  }
+
+  // An object has a single alarm, so it always points at the earliest deadline.
+  private async arm(): Promise<void> {
+    const { phase, startsAt, endsAt, lobbyEndsAt, idleAt, closeAt } = this.room!
+    const phaseEnd = phase === 'countdown' ? startsAt : phase === 'racing' ? endsAt : idleAt
+    const deadlines = [phaseEnd, phase === 'lobby' ? lobbyEndsAt : null, closeAt].filter((t) => t != null)
+    if (deadlines.length > 0) await this.ctx.storage.setAlarm(Math.min(...deadlines))
+    else await this.ctx.storage.deleteAlarm()
   }
 
   // Closes every socket and erases the room, freeing its slot.
@@ -378,7 +401,8 @@ export class RaceRoom extends DurableObject<Env> {
   private async endRace(): Promise<void> {
     const room = this.room!
     room.phase = 'finished'
-    await this.armIdle()
+    this.resetIdle()
+    await this.arm()
     this.save()
     this.broadcastState()
 
@@ -436,11 +460,11 @@ export class RaceRoom extends DurableObject<Env> {
 
     if (room.phase === 'lobby') {
       room.players = room.players.filter((p) => p.id !== playerId)
-      if (room.players.length === 0 && room.lobbyEndsAt !== null) {
-        room.lobbyEndsAt = null
-        await this.ctx.storage.deleteAlarm()
-      }
+      if (room.players.length === 0) room.lobbyEndsAt = null
+    } else if (room.kind === 'public' && this.connectedIds(ws).size === 0) {
+      room.closeAt = now + STARTED_ROOM_GRACE_MS
     }
+    await this.arm()
     this.fixHost(ws)
     this.save()
 

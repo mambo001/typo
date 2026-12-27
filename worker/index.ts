@@ -77,9 +77,9 @@ app.post('/api/rooms', async (c) => {
 })
 
 app.post('/api/quick-race', async (c) => {
-  await ensurePlayer(c)
+  const player = await ensurePlayer(c)
   await limitCreate(c)
-  const roomId = await matchmakerStub(c.env).findRoom()
+  const roomId = await matchmakerStub(c.env).findRoom(player.id)
   return roomId ? c.json({ roomId }) : c.json({ error: 'rooms_full' }, 503)
 })
 

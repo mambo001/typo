@@ -11,6 +11,10 @@ export const MAX_ACTIVE_ROOMS = 3
 export const ROOM_IDLE_MS = 10 * 60_000
 // How long a room with nobody connected keeps its slot.
 export const EMPTY_ROOM_GRACE_MS = 60_000
+// The same for a quick race that has already started. Long enough to reload or
+// reconnect, but shorter than PUBLIC_WAIT_MS, so a player going from race to
+// race frees each room before the one after next starts filling.
+export const STARTED_ROOM_GRACE_MS = 7_000
 export const NAME_MIN = 2
 export const NAME_MAX = 20
 

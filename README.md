@@ -48,8 +48,8 @@ The server owns the passage and the clock. Clients only report how many characte
 
 Cloudflare absorbs network-level floods before they reach the Worker. What is left is someone using the app itself to burn through the daily quotas, so every path that costs something is bounded:
 
-- **Room cap**: at most `MAX_ACTIVE_ROOMS` (3) rooms exist at once, private and public combined. The `Matchmaker` keeps the registry. When it is full, creating a room or starting a quick race returns 503 `rooms_full`.
-- **No hoarding**: a player gets their existing private room back instead of a second one. Rooms with nobody connected are reclaimed after a minute, and a lobby or results screen left untouched for 10 minutes is closed even if someone is still connected.
+- **Room cap**: at most `MAX_ACTIVE_ROOMS` (3) rooms exist at once, private and public combined. The `Matchmaker` keeps the registry. When it is full it first checks that the busy rooms really are busy; after that, creating a room or starting a quick race returns 503 `rooms_full`.
+- **No hoarding**: a player gets their existing private room back instead of a second one. Asking for a quick race twice does not take two seats. Rooms with nobody connected are reclaimed after a minute, or after 7 seconds for a quick race that has already started, and a lobby or results screen left untouched for 10 minutes is closed even if someone is still connected.
 - **Per-IP rate limits** (`worker/limits.ts`): 120 API calls a minute, and 20 a minute for anything that creates a guest, a room, or a matchmaking seat.
 - **Socket floods**: a connection sending more than 30 messages a second, or one oversized message, is dropped.
 - **Leaderboard**: cached for 30 seconds so a burst of visitors costs one database query.
