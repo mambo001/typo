@@ -15,6 +15,8 @@
     "db:migrate": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local -q"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.0",
     "hono": "^5.0.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
