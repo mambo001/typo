@@ -44,6 +44,13 @@ export interface RoomSnapshot {
   serverNow: number
 }
 
+export interface RoomInfo {
+  roomId: string
+  kind: RoomKind
+  phase: Phase
+  playerCount: number
+}
+
 export type ClientMessage =
   | { t: 'start' }
   | { t: 'progress'; pos: number; errors: number }
@@ -59,6 +66,9 @@ export type ServerMessage =
   | { t: 'state'; you: string; state: RoomSnapshot }
   | { t: 'progress'; players: ProgressEntry[] }
   | { t: 'error'; code: ErrorCode }
+  // Sent just before the server closes a socket it will not admit. Carries the
+  // same code as the close frame, for clients that never see that frame.
+  | { t: 'refused'; code: number }
 
 export type ErrorCode = 'not_host' | 'bad_message' | 'not_allowed'
 

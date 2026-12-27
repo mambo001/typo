@@ -142,6 +142,7 @@ describe('private rooms', () => {
 
     const sl = await connect(roomId, late.cookie)
     expect(await sl.closed).toBe(CLOSE_ROOM_LOCKED)
+    expect(sl.messages).toEqual([{ t: 'refused', code: CLOSE_ROOM_LOCKED }])
     const state = await sa.nextState((s) => s.phase === 'racing')
     expect(state.players).toHaveLength(1)
   })

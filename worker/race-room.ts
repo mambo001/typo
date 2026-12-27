@@ -11,6 +11,7 @@ import {
   type ErrorCode,
   type Phase,
   type PlayerView,
+  type RoomInfo,
   type RoomKind,
   type RoomSnapshot,
   type ServerMessage,
@@ -43,13 +44,6 @@ interface Room {
   endsAt: number | null
   lobbyEndsAt: number | null
   saved: boolean
-}
-
-export interface RoomInfo {
-  roomId: string
-  kind: RoomKind
-  phase: Phase
-  playerCount: number
 }
 
 // What each socket remembers across hibernation. Sockets that were turned
@@ -120,9 +114,12 @@ export class RaceRoom extends DurableObject<Env> {
       const joinable = room.phase === 'lobby' || (room.phase === 'finished' && room.kind === 'private')
       const refusal = !joinable ? CLOSE_ROOM_LOCKED : room.players.length >= MAX_PLAYERS ? CLOSE_ROOM_FULL : null
       if (refusal !== null) {
-        // Accept and immediately close, so the browser gets a readable reason.
+        // Accept, explain, then close, so the browser gets a readable reason
+        // (a rejected handshake tells page scripts nothing). The message
+        // matters because a close this early can be dropped by proxies.
         this.ctx.acceptWebSocket(server)
         server.serializeAttachment({ playerId: null } satisfies Attachment)
+        this.send(server, { t: 'refused', code: refusal })
         server.close(refusal, 'cannot join')
         return new Response(null, { status: 101, webSocket: client })
       }
@@ -139,7 +136,10 @@ export class RaceRoom extends DurableObject<Env> {
     } else {
       existing.name = playerName
       // A player has one live connection; a new tab takes over from the old one.
-      for (const old of this.ctx.getWebSockets(playerId)) old.close(CLOSE_REPLACED, 'replaced')
+      for (const old of this.ctx.getWebSockets(playerId)) {
+        this.send(old, { t: 'refused', code: CLOSE_REPLACED })
+        old.close(CLOSE_REPLACED, 'replaced')
+      }
     }
 
     this.ctx.acceptWebSocket(server, [playerId])
