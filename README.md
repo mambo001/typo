@@ -41,6 +41,20 @@ The API returns errors until the migrations have been applied. For later schema 
 
 The server owns the passage and the clock. Clients only report how many characters they have typed correctly; the room computes speed from its own timestamps and rejects progress faster than 300 WPM. Accuracy is reported by the client and is not verified.
 
+## Abuse protection
+
+Cloudflare absorbs network-level floods before they reach the Worker. What is left is someone using the app itself to burn through the daily quotas, so every path that costs something is bounded:
+
+- **Room cap**: at most `MAX_ACTIVE_ROOMS` (3) rooms exist at once, private and public combined. The `Matchmaker` keeps the registry. When it is full, creating a room or starting a quick race returns 503 `rooms_full`.
+- **No hoarding**: a player gets their existing private room back instead of a second one. Rooms with nobody connected are reclaimed after a minute, and a lobby or results screen left untouched for 10 minutes is closed even if someone is still connected.
+- **Per-IP rate limits** (`worker/limits.ts`): 120 API calls a minute, and 20 a minute for anything that creates a guest, a room, or a matchmaking seat.
+- **Socket floods**: a connection sending more than 30 messages a second, or one oversized message, is dropped.
+- **Leaderboard**: cached for 30 seconds so a burst of visitors costs one database query.
+
+All of the numbers live in `shared/protocol.ts`, `cloudflare.config.ts`, and `worker/race-room.ts`.
+
+Known gaps: requests refused by the rate limiter still count toward the free plan's 100,000 requests a day, because the limiter runs inside the Worker. Blocking at the edge needs a WAF rate limiting rule, which requires a custom domain. Guest creation has no bot check (Turnstile would be the next step). On the free plan the worst case is the app pausing until quotas reset at 00:00 UTC, not a bill.
+
 ## Free plan budget
 
 Sized for Cloudflare's free plan. The tightest limit is Durable Object duration (13,000 GB-s per day): a room stays awake for the length of a race and hibernates in the lobby and after the finish. Typing progress is kept in memory and only structural changes are written to storage, so a race costs a handful of row writes.
@@ -48,5 +62,4 @@ Sized for Cloudflare's free plan. The tightest limit is Durable Object duration 
 ## Not built yet
 
 - Accounts. The schema is ready: a sign-in only needs to add a `sessions` row pointing at an existing `players` row, so guest records carry over.
-- Edge caching for the leaderboard (it is only browser-cached for 30 seconds today).
 - Bots or ghosts to race against when nobody else is online.
