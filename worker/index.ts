@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { LeaderboardPeriod } from '../shared/protocol.ts'
 import { cleanName } from '../shared/scoring.ts'
 import { getLeaderboard, getProfile, renamePlayer } from './db.ts'
+import type { RaceRoom } from './race-room.ts'
 import { currentPlayer, ensurePlayer } from './session.ts'
 
 const app = new Hono<{ Bindings: Env }>()
@@ -31,6 +32,56 @@ app.get('/api/leaderboard', async (c) => {
   return c.json({ period, entries }, 200, { 'Cache-Control': 'public, max-age=30' })
 })
 
+// The generated Env type does not know which class backs the binding.
+export function roomStub(env: Env, roomId: string): DurableObjectStub<RaceRoom> {
+  return (env.RACE_ROOM as unknown as DurableObjectNamespace<RaceRoom>).getByName(roomId)
+}
+
+// Private rooms get a short code that is easy to read out loud.
+const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+const ROOM_ID = /^([a-z0-9]{6}|pub-[a-z0-9]{12})$/
+
+export function randomCode(length: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length))
+  return Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('')
+}
+
+app.post('/api/rooms', async (c) => {
+  await ensurePlayer(c)
+  const roomId = randomCode(6)
+  await roomStub(c.env, roomId).init(roomId, 'private')
+  return c.json({ roomId })
+})
+
+app.get('/api/rooms/:id', async (c) => {
+  const roomId = c.req.param('id')
+  if (!ROOM_ID.test(roomId)) return c.json({ error: 'not_found' }, 404)
+  const info = await roomStub(c.env, roomId).info()
+  return info ? c.json(info) : c.json({ error: 'not_found' }, 404)
+})
+
+app.get('/api/rooms/:id/ws', async (c) => {
+  const roomId = c.req.param('id')
+  if (!ROOM_ID.test(roomId)) return c.json({ error: 'not_found' }, 404)
+  if (c.req.header('Upgrade') !== 'websocket') return c.json({ error: 'expected_websocket' }, 426)
+  // Browsers always send Origin on WebSocket handshakes. Refusing foreign
+  // origins stops other sites from opening a socket with the player's cookie.
+  const origin = c.req.header('Origin')
+  if (origin && new URL(origin).host !== new URL(c.req.url).host) {
+    return c.json({ error: 'bad_origin' }, 403)
+  }
+  const me = await currentPlayer(c)
+  if (!me) return c.json({ error: 'no_session' }, 401)
+
+  // The room trusts these headers, so always overwrite whatever the client sent.
+  const headers = new Headers(c.req.raw.headers)
+  headers.set('x-player-id', me.id)
+  headers.set('x-player-name', encodeURIComponent(me.name))
+  return roomStub(c.env, roomId).fetch(new Request(c.req.raw, { headers }))
+})
+
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404))
+
+export { RaceRoom } from './race-room.ts'
 
 export default app

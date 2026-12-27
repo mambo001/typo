@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from 'cf/config'
+import { bindings, defineConfig, exports } from 'cf/config'
 
 // Local development and tests use a fixed placeholder ID for the simulated
 // database (package.json's db:migrate script targets the same ID). Production
@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => ({
     },
     env: {
       DB: bindings.d1({ name: 'keydash', id: mode === 'production' ? undefined : LOCAL_DB_ID }),
+      RACE_ROOM: bindings.durableObject({ worker: 'keydash', exportName: 'RaceRoom' }),
+    },
+    exports: {
+      RaceRoom: exports.durableObject({ storage: 'sqlite' }),
     },
   },
 }))
