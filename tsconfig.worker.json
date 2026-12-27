@@ -4,7 +4,7 @@
     "target": "es2023",
     "lib": ["ES2023"],
     "module": "esnext",
-    "types": [],
+    "types": ["@cloudflare/vitest-plugin/types"],
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -16,5 +16,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["worker", "shared", ".cloudflare/types/index.d.ts"]
+  "include": ["worker", "shared", "test", ".cloudflare/types/index.d.ts"]
 }
